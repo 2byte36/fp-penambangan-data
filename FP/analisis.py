@@ -1,5 +1,6 @@
 """Pengelompokan caption Instagram K-RISMA FILKOM UB."""
 from pathlib import Path
+import json
 import re
 import unicodedata
 
@@ -55,7 +56,7 @@ def ekstraksi_fitur(teks):
     X = tf.fit_transform(teks)
     if (X.getnnz(axis=1) == 0).any():
         raise ValueError('Ada caption tanpa fitur TF-IDF. Periksa min_df.')
-    return X, tf.get_feature_names_out()
+    return X, tf
 
 
 def pilih_model(X):
@@ -93,35 +94,50 @@ def ringkas_cluster(unik, model, fitur):
     return pd.DataFrame(baris)
 
 
-# Interpretasi manual dari fitur dominan dan caption terdekat pada dataset ini.
+# Nama umum ditafsirkan dari fitur dan contoh caption pada setiap cluster latih.
 TEMA = {
-    1: 'Pengenalan pengurus dan identitas organisasi',
-    2: 'Pengenalan divisi',
-    3: 'Promosi kegiatan mitra',
-    4: 'Apresiasi bulanan per divisi',
-    5: 'Apresiasi prestasi lomba',
-    6: 'Informasi lomba dan kegiatan',
-    7: 'Dokumentasi kegiatan dan pengumuman hasil',
-    8: 'Edukasi riset dan teknologi',
-    9: 'Pengenalan pimpinan dan tagline',
-    10: 'Ucapan hari besar',
-    11: 'Peluncuran Kabinet Citra Karsa',
-    12: 'Rekrutmen staf dan intern',
-    13: 'Apresiasi bulanan anggota',
-    14: 'Kampanye Intern XIV',
+    1: 'Organisasi dan kepengurusan',
+    2: 'Apresiasi dan prestasi',
+    3: 'Rekrutmen dan pengumuman',
+    4: 'Informasi kegiatan dan ucapan',
+    5: 'Apresiasi dan prestasi',
+    6: 'Organisasi dan kepengurusan',
+    7: 'Edukasi riset dan teknologi',
+    8: 'Informasi kegiatan dan ucapan',
+    9: 'Organisasi dan kepengurusan',
+    10: 'Informasi kegiatan dan ucapan',
+    11: 'Informasi kegiatan dan ucapan',
+    12: 'Rekrutmen dan pengumuman',
+    13: 'Apresiasi dan prestasi',
+    14: 'Organisasi dan kepengurusan',
 }
 
 
 def main():
     data = pd.read_csv(ROOT / 'datasets/dataset-krismafilkomub.csv')
-    unik = praproses(data)
-    X, fitur = ekstraksi_fitur(unik.bersih)
+    with (ROOT / 'datasets/uji.json').open(encoding='utf-8') as file:
+        uji = pd.DataFrame(json.load(file)['posts'])
+    if uji.post_url.duplicated().any() or not uji.post_url.isin(data.post_url).all():
+        raise ValueError('URL data uji harus unik dan ada dalam dataset.')
+
+    latih = data.loc[~data.post_url.isin(uji.post_url)].copy()
+    uji['bersih'] = uji.caption.fillna('').map(bersihkan)
+    if uji.bersih.eq('').any():
+        raise ValueError('Ada caption uji kosong setelah pembersihan.')
+    latih['bersih'] = latih.caption.fillna('').map(bersihkan)
+    duplikat_uji = latih.bersih.isin(uji.bersih)
+    print(f'{len(latih)} unggahan latih, {len(uji)} unggahan uji; '
+          f'{duplikat_uji.sum()} caption latih sama dengan uji dikeluarkan dari pelatihan')
+    latih = latih.loc[~duplikat_uji].copy()
+    unik = praproses(latih)
+    X, tf = ekstraksi_fitur(unik.bersih)
+    fitur = tf.get_feature_names_out()
     model, sil, evaluasi = pilih_model(X)
     unik['cluster'] = model.labels_ + 1
     unik['silhouette'] = sil
     unik['jarak'] = model.transform(X).min(axis=1)
     ringkas = ringkas_cluster(unik, model, fitur)
-    print(f'{len(data)} unggahan, {len(unik)} caption unik, {len(fitur)} fitur')
+    print(f'{len(unik)} caption latih unik, {len(fitur)} fitur')
     print(evaluasi.to_string(index=False))
     print(f'K terpilih: {model.n_clusters}')
     if model.n_clusters != len(TEMA):
@@ -130,11 +146,21 @@ def main():
     for tabel in (unik, ringkas):
         tabel['tema'] = tabel.cluster.map(TEMA)
     kolom = ['bersih', 'cluster', 'tema', 'jarak', 'silhouette']
-    post = data.merge(unik[kolom], on='bersih', how='left', validate='many_to_one')
+    post = latih.merge(unik[kolom], on='bersih', how='left', validate='many_to_one')
+
+    X_uji = tf.transform(uji.bersih)
+    if (X_uji.getnnz(axis=1) == 0).any():
+        raise ValueError('Ada caption uji tanpa fitur yang dikenal model.')
+    uji['cluster'] = model.predict(X_uji) + 1
+    uji['tema'] = uji.cluster.map(TEMA)
+    uji['jarak'] = model.transform(X_uji).min(axis=1)
     out = ROOT / 'hasil'
     out.mkdir(exist_ok=True)
-    for nama, tabel in [('post', post), ('unik', unik), ('cluster', ringkas), ('evaluasi', evaluasi)]:
+    for nama, tabel in [('post', post), ('unik', unik), ('cluster', ringkas),
+                        ('evaluasi', evaluasi), ('inferensi', uji)]:
         tabel.to_csv(out / f'{nama}.csv', index=False, encoding='utf-8-sig')
+    print('\nHasil inferensi:')
+    print(uji[['post_url', 'cluster', 'tema', 'jarak']].to_string(index=False))
 
 
 if __name__ == '__main__':
