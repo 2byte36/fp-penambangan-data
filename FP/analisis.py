@@ -1,70 +1,141 @@
-"""Jalankan python analisis.py dari direktori mana pun."""
+"""Pengelompokan caption Instagram K-RISMA FILKOM UB."""
 from pathlib import Path
 import re
 import unicodedata
+
 import pandas as pd
-import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.cluster import KMeans
-from sklearn.metrics import silhouette_samples, davies_bouldin_score
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics import davies_bouldin_score, silhouette_samples
 from threadpoolctl import threadpool_limits
 
-root = Path(__file__).resolve().parent
-out = root / 'hasil'
-out.mkdir(exist_ok=True)
-data = pd.read_csv(root / 'datasets/dataset-krismafilkomub.csv')
-stop = set("""di ke dari dan yang untuk pada oleh ini itu dengan adalah atau dalam
+ROOT = Path(__file__).resolve().parent
+STOP = set("""di ke dari dan yang untuk pada oleh ini itu dengan adalah atau dalam
 kami kita kamu akan juga ada bisa para telah agar sebagai serta yuk ya halo hai
 the of to and a in for is on you risma krisma krismatik people filkom ub
 krismafilkomub satulogikakreasikandunia""".split())
+PENUTUP = (
+    'ikuti dan pantau terus sosial media kami',
+    'pantau terus sosial media kami',
+    'stay tuned untuk berbagai update menarik lainnya melalui media sosial',
+)
+
 
 def bersihkan(teks):
     teks = unicodedata.normalize('NFKC', teks).lower()
-    teks = re.split(r'\big\s*:\s*@?krismafilkomub', teks)[0]
-    teks = re.sub(r'https?://\S+|www\.\S+|\S*@\w+\S*', ' ', teks)
-    return ' '.join(t for t in re.findall(r'[a-z]{2,}', teks) if t not in stop)
+    isi = []
+    for baris in teks.splitlines():
+        awal = re.sub(r'^\W+', '', baris)
+        if awal.startswith(PENUTUP):
+            break
+        if re.match(r'(ig|instagram|youtube|web|website|e-?mail|line) *: *(@?krisma|k-risma|@447snohl)', awal):
+            break
+        if awal.startswith('contact person') or re.match(r'(cp|ig|instagram|line|website|email) *:', awal):
+            continue
+        if re.search(r'(08|62)([ -]?\d){8,13}', baris):
+            continue
+        isi.append(baris)
 
-data['bersih'] = data.caption.fillna('').map(bersihkan)
-unik = data.loc[data.bersih.ne('')].drop_duplicates('bersih').copy().reset_index(drop=True)
-tf = TfidfVectorizer(ngram_range=(1,2), min_df=2, max_df=.95)
-X = tf.fit_transform(unik.bersih)
-print(X.shape, 'vektor nol', (X.getnnz(axis=1)==0).sum())
-assert X.getnnz(axis=1).min() > 0
-skor = []
-model = {}
-with threadpool_limits(limits=1):
-    for k in range(2,11):
-        m = KMeans(n_clusters=k, random_state=42, n_init=20).fit(X)
-        s = silhouette_samples(X, m.labels_)
-        skor.append([k,s.mean(),davies_bouldin_score(X.toarray(),m.labels_),m.inertia_])
-        model[k] = m,s
-evaluasi = pd.DataFrame(skor, columns=['K','silhouette','DBI','inertia'])
-print(evaluasi)
-k = int(evaluasi.loc[evaluasi.silhouette.idxmax(),'K'])
-m,s = model[k]
-unik['cluster'] = m.labels_ + 1
-unik['silhouette'] = s
-unik['jarak'] = m.transform(X).min(axis=1)
-unik['jumlah_post'] = unik.bersih.map(data.bersih.value_counts())
-baris = []
-for c,g in unik.groupby('cluster'):
-    fitur = tf.get_feature_names_out()[m.cluster_centers_[c-1].argsort()[::-1][:10]]
-    contoh = g.nsmallest(3,'jarak')
-    print(c,len(g),g.jumlah_post.sum(),fitur, [x[:55] for x in contoh.caption])
-    baris.append([c,len(g),g.jumlah_post.sum(),g.silhouette.mean(),', '.join(fitur),contoh.post_url.iloc[0]])
-ringkas = pd.DataFrame(baris,columns=['cluster','unik','post','silhouette','fitur','contoh_url'])
+    teks = re.sub(r'https?://\S+|www\.\S+|\S*@\w+\S*', ' ', ' '.join(isi))
+    kata = re.findall(r'[a-z]{2,}', teks)
+    return ' '.join(k for k in kata if k not in STOP)
 
-# Interpretasi manual berdasarkan fitur dan caption terdekat pada data ini.
-tema = dict(enumerate([
-    'Pengumuman umum dan info lomba', 'Rekrutmen staf dan intern',
-    'Kampanye Intern XIV', 'Pengenalan divisi dan kepengurusan',
-    'Promosi kegiatan mitra', 'Apresiasi bulanan per divisi',
-    'Ucapan hari besar', 'Apresiasi bulanan anggota',
-    'Apresiasi prestasi lomba', 'Edukasi riset dan teknologi'
-], start=1))
-for tabel in (unik, ringkas):
-    tabel['tema'] = tabel.cluster.map(tema)
-post = data.merge(unik[['bersih','cluster','tema','jarak','silhouette']],how='left',validate='many_to_one')
-assert post.tema.notna().all()
-for nama, tabel in [('post',post),('unik',unik),('cluster',ringkas),('evaluasi',evaluasi)]:
-    tabel.to_csv(out / f'{nama}.csv',index=False,encoding='utf-8-sig')
+
+def praproses(data):
+    data['bersih'] = data.caption.fillna('').map(bersihkan)
+    if data.bersih.eq('').any():
+        raise ValueError('Ada caption kosong setelah pembersihan.')
+    unik = data.drop_duplicates('bersih').copy().reset_index(drop=True)
+    unik['jumlah_post'] = unik.bersih.map(data.bersih.value_counts())
+    return unik
+
+
+def ekstraksi_fitur(teks):
+    tf = TfidfVectorizer(ngram_range=(1, 2), min_df=2, max_df=0.95)
+    X = tf.fit_transform(teks)
+    if (X.getnnz(axis=1) == 0).any():
+        raise ValueError('Ada caption tanpa fitur TF-IDF. Periksa min_df.')
+    return X, tf.get_feature_names_out()
+
+
+def pilih_model(X):
+    skor = []
+    padat = X.toarray()  # Davies-Bouldin memerlukan matriks padat.
+    skor_terbaik = -float('inf')
+    with threadpool_limits(limits=1):
+        for k in range(2, 16):
+            model = KMeans(n_clusters=k, random_state=42, n_init=20).fit(X)
+            sil = silhouette_samples(X, model.labels_)
+            rata = sil.mean()
+            dbi = davies_bouldin_score(padat, model.labels_)
+            skor.append([k, rata, dbi, model.inertia_])
+            if rata > skor_terbaik:
+                skor_terbaik = rata
+                pilihan = model
+                sampel = sil
+    evaluasi = pd.DataFrame(skor, columns=['K', 'silhouette', 'DBI', 'inertia'])
+    return pilihan, sampel, evaluasi
+
+
+def ringkas_cluster(unik, model, fitur):
+    baris = []
+    for c, grup in unik.groupby('cluster'):
+        pusat = model.cluster_centers_[c - 1]
+        urutan = pusat.argsort()[::-1]
+        baris.append({
+            'cluster': c,
+            'unik': len(grup),
+            'post': grup.jumlah_post.sum(),
+            'silhouette': grup.silhouette.mean(),
+            'fitur': ', '.join(fitur[urutan[:10]]),
+            'contoh_url': grup.loc[grup.jarak.idxmin(), 'post_url'],
+        })
+    return pd.DataFrame(baris)
+
+
+# Interpretasi manual dari fitur dominan dan caption terdekat pada dataset ini.
+TEMA = {
+    1: 'Pengenalan pengurus dan identitas organisasi',
+    2: 'Pengenalan divisi',
+    3: 'Promosi kegiatan mitra',
+    4: 'Apresiasi bulanan per divisi',
+    5: 'Apresiasi prestasi lomba',
+    6: 'Informasi lomba dan kegiatan',
+    7: 'Dokumentasi kegiatan dan pengumuman hasil',
+    8: 'Edukasi riset dan teknologi',
+    9: 'Pengenalan pimpinan dan tagline',
+    10: 'Ucapan hari besar',
+    11: 'Peluncuran Kabinet Citra Karsa',
+    12: 'Rekrutmen staf dan intern',
+    13: 'Apresiasi bulanan anggota',
+    14: 'Kampanye Intern XIV',
+}
+
+
+def main():
+    data = pd.read_csv(ROOT / 'datasets/dataset-krismafilkomub.csv')
+    unik = praproses(data)
+    X, fitur = ekstraksi_fitur(unik.bersih)
+    model, sil, evaluasi = pilih_model(X)
+    unik['cluster'] = model.labels_ + 1
+    unik['silhouette'] = sil
+    unik['jarak'] = model.transform(X).min(axis=1)
+    ringkas = ringkas_cluster(unik, model, fitur)
+    print(f'{len(data)} unggahan, {len(unik)} caption unik, {len(fitur)} fitur')
+    print(evaluasi.to_string(index=False))
+    print(f'K terpilih: {model.n_clusters}')
+    if model.n_clusters != len(TEMA):
+        print(ringkas.to_string(index=False))
+        raise ValueError('Jumlah cluster berubah. Tinjau kembali TEMA sebelum menyimpan hasil.')
+    for tabel in (unik, ringkas):
+        tabel['tema'] = tabel.cluster.map(TEMA)
+    kolom = ['bersih', 'cluster', 'tema', 'jarak', 'silhouette']
+    post = data.merge(unik[kolom], on='bersih', how='left', validate='many_to_one')
+    out = ROOT / 'hasil'
+    out.mkdir(exist_ok=True)
+    for nama, tabel in [('post', post), ('unik', unik), ('cluster', ringkas), ('evaluasi', evaluasi)]:
+        tabel.to_csv(out / f'{nama}.csv', index=False, encoding='utf-8-sig')
+
+
+if __name__ == '__main__':
+    main()

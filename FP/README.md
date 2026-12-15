@@ -1,17 +1,22 @@
-# Eksplorasi caption K-RISMA FILKOM UB
+# Pengelompokan caption Instagram K-RISMA FILKOM UB
 
-Gunakan Python 3.13. Dari folder FP jalankan:
+Data berasal dari 200 unggahan [@krismafilkomub](https://www.instagram.com/krismafilkomub/). Setelah dibersihkan, ada 148 caption berbeda. Setiap teks dipakai sekali untuk melatih K-Means supaya caption yang berulang tidak terlalu memengaruhi pembentukan kelompok. Untuk menghitung seberapa sering tiap tema muncul, semua unggahan tetap dihitung.
 
-    python -m pip install -r requirements.txt
-    python analisis.py
+## Cara menjalankan
 
-CSV sumber memuat unggahan yang sama dengan JSON di proyek awal. Waktu posted_at menggunakan UTC. Rentang tanggal dalam ringkasan memakai WIB.
+Gunakan Python 3.13. Dari folder `FP`, jalankan:
+
+```bash
+python -m pip install -r requirements.txt
+python analisis.py
+```
+
+Program membaca `datasets/dataset-krismafilkomub.csv` dan menulis ulang empat berkas di `hasil/`.
 
 ## Membaca hasil
 
-- hasil/post.csv memuat seluruh unggahan beserta tema. Gunakan ini untuk frekuensi publikasi.
-- hasil/unik.csv memuat satu wakil per teks bersih. Urutkan jarak dari kecil ke besar untuk mencari contoh yang dekat dengan pusat kelompok. Silhouette negatif menunjukkan teks yang rata-rata lebih dekat ke kelompok lain.
-- hasil/cluster.csv memuat sepuluh fitur dengan bobot centroid tertinggi dan URL contoh terdekat.
-- hasil/evaluasi.csv membandingkan K pada matriks yang sama. Silhouette lebih tinggi dan Davies–Bouldin (DBI) lebih rendah lebih baik. Inertia mengukur jumlah kuadrat jarak ke pusat masing-masing dan cenderung turun saat K bertambah.
+Buka [cluster.csv](hasil/cluster.csv) untuk melihat tema dan contoh unggahan. Misalnya, kelompok informasi lomba dan kegiatan berisi 25 unggahan dengan 23 teks berbeda. Rinciannya ada di [post.csv](hasil/post.csv) untuk setiap unggahan dan [unik.csv](hasil/unik.csv) untuk setiap teks berbeda.
 
-Nama tema diberikan secara manual setelah membaca fitur dan contoh. Tinjau kembali pemetaan jika mengganti data atau parameter. PDF merupakan ringkasan interpretasi dari eksperimen ini dan tidak diperbarui otomatis.
+[Evaluasi K = 2 sampai 15](hasil/evaluasi.csv) menunjukkan skor Silhouette tertinggi pada K = 14 (0,1537). Skornya masih rendah. K-Means mengelompokkan caption berdasarkan kemiripan kata yang diukur dengan TF-IDF, jadi satu seri seperti *New Journey* bisa masuk ke beberapa kelompok.
+
+Nama tema ditentukan secara manual dari kata yang menonjol dan contoh caption. Kalau data atau parameter berubah, periksa lagi nama tema di `TEMA` dalam [analisis.py](analisis.py).
